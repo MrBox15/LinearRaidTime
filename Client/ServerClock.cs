@@ -33,8 +33,8 @@ public class ServerClock
     [JsonIgnore]
     public DateTime Time => new DateTime(Ticks);
 
-    // The panel asks several times in a row while it opens, one answer is enough for that
-    private const long MenuAnswerLifetimeMs = 500;
+    // The time stands still in the menu, so going through the maps does not need a new answer for each click
+    private const long MenuAnswerLifetimeMs = 5000;
     private static ServerClock _menuAnswer;
     private static long _menuAnswerTime;
 
@@ -48,6 +48,11 @@ public class ServerClock
         }
 
         return _menuAnswer;
+    }
+
+    public static void ForgetMenu()
+    {
+        _menuAnswer = null;
     }
 
     /// <summary>The clock for this map, null when the mod has to leave the map alone</summary>

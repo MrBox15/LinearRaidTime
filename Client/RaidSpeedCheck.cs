@@ -12,12 +12,11 @@ namespace LinearRaidTime.Client;
 /// </summary>
 public class RaidSpeedCheck : MonoBehaviour
 {
-    private const double SecondsBetweenChecks = 60;
+    private const float SecondsBetweenChecks = 60;
 
     private double _speed;
     private DateTime _clockStart;
     private DateTime _realStart;
-    private DateTime _nextCheck;
 
     public RaidSpeedCheck(IntPtr pointer)
         : base(pointer) { }
@@ -27,16 +26,13 @@ public class RaidSpeedCheck : MonoBehaviour
         _speed = clock.RaidSpeed;
         _clockStart = clock.Time;
         _realStart = DateTime.UtcNow;
-        _nextCheck = _realStart.AddSeconds(SecondsBetweenChecks);
+
+        // A timer of the game instead of an Update, so nothing of the mod runs every frame in raid
+        Invoke(nameof(Run), SecondsBetweenChecks);
     }
 
-    private void Update()
+    private void Run()
     {
-        if (DateTime.UtcNow < _nextCheck)
-        {
-            return;
-        }
-
         try
         {
             Check();
@@ -65,6 +61,6 @@ public class RaidSpeedCheck : MonoBehaviour
         Plugin.LogSource.LogWarning($"Clock speed is wrong, setting it to {_speed}x again: {message}");
         raidTime.TimeFactor = (float)_speed;
         raidTime.Reset(_clockStart.AddMinutes(realMinutes * _speed).ToIl2Cpp());
-        _nextCheck = DateTime.UtcNow.AddSeconds(SecondsBetweenChecks);
+        Invoke(nameof(Run), SecondsBetweenChecks);
     }
 }

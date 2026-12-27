@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Reflection;
 using EFT.UI;
 using EFT.UI.Matchmaker;
 using TMPro;
@@ -7,13 +8,20 @@ using UnityEngine;
 
 namespace LinearRaidTime.Client;
 
-/// <summary>Sits on the time panel. The game keeps updating its text, so ours is written after it every frame.</summary>
+/// <summary>Sits on the time panel and decides which of the game's two times is visible, and what it says</summary>
 public class FrozenTimeDisplay : MonoBehaviour
 {
+    // The menu clock changes several times per second, so a text that stays this long is not written by the game anymore
+    private const long SettledAfterMs = 2000;
+
+    // Looked up by name, so a rename in a game update only costs this text and not the whole mod
+    private static readonly PropertyInfo FirstTimeProperty = typeof(LocationConditionsPanel).GetProperty("_currentPhaseTime");
+
     private TextMeshProUGUI _label;
     private GameObject _hiddenTime;
     private GameObject _hiddenToggle;
     private string _text;
+    private long _lastWritten;
 
     public FrozenTimeDisplay(IntPtr pointer)
         : base(pointer) { }
@@ -26,24 +34,40 @@ public class FrozenTimeDisplay : MonoBehaviour
     {
         ShowOnly(panel, false);
 
-        _text = time.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         _label = FirstTime(panel);
         if (_label == null)
         {
             Plugin.LogSource.LogWarning("The time text was not found, the menu clock will look like it is moving");
+            return;
         }
+
+        // The game makes a new text every frame, there is no need for that while the time stands still
+        panel.enabled = false;
+
+        _text = time.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        _label.text = _text;
+        _lastWritten = Environment.TickCount64;
+        enabled = true;
     }
 
     /// <summary>Select one of the game's two times and hide the other one</summary>
     public void ShowOnly(LocationConditionsPanel panel, bool second)
     {
-        if (second != ShowsSecond)
+        var hasChoice = panel._amTimeToggle != null && panel._pmTimeToggle != null;
+        if (second != ShowsSecond || (second && !hasChoice))
         {
-            Release();
-            ShowsSecond = second;
+            Release(panel);
         }
 
-        _text = null;
+        StopFreezing(panel);
+
+        // The screens after the map selection have one time without a choice, the game already shows the right one there
+        if (second && !hasChoice)
+        {
+            return;
+        }
+
+        ShowsSecond = second;
 
         var selected = second ? panel._pmTimeToggle : panel._amTimeToggle;
         if (selected != null)
@@ -67,9 +91,9 @@ public class FrozenTimeDisplay : MonoBehaviour
     }
 
     /// <summary>Give the panel back to the game, for maps with their own fixed time</summary>
-    public void Release()
+    public void Release(LocationConditionsPanel panel)
     {
-        _text = null;
+        StopFreezing(panel);
         ShowsSecond = false;
 
         if (_hiddenTime != null)
@@ -85,6 +109,33 @@ public class FrozenTimeDisplay : MonoBehaviour
         }
     }
 
+    private void StopFreezing(LocationConditionsPanel panel)
+    {
+        _text = null;
+        enabled = false;
+        panel.enabled = true;
+    }
+
+    // Only a safety net, in case something still writes to the text. Turns itself off when nothing does.
+    private void LateUpdate()
+    {
+        if (_text == null || _label == null)
+        {
+            enabled = false;
+            return;
+        }
+
+        if (_label.text != _text)
+        {
+            _label.text = _text;
+            _lastWritten = Environment.TickCount64;
+        }
+        else if (Environment.TickCount64 - _lastWritten > SettledAfterMs)
+        {
+            enabled = false;
+        }
+    }
+
     private void OnDestroy()
     {
         // The loader can keep this class in memory after the menu is gone, so let go of the menu's objects
@@ -94,10 +145,9 @@ public class FrozenTimeDisplay : MonoBehaviour
         _hiddenToggle = null;
     }
 
-    // Looked up by name, so a rename in a game update only costs this text and not the whole mod
     private static TextMeshProUGUI FirstTime(LocationConditionsPanel panel)
     {
-        return typeof(LocationConditionsPanel).GetProperty("_currentPhaseTime")?.GetValue(panel) as TextMeshProUGUI;
+        return FirstTimeProperty?.GetValue(panel) as TextMeshProUGUI;
     }
 
     /// <returns>True when it was visible before</returns>
@@ -110,13 +160,5 @@ public class FrozenTimeDisplay : MonoBehaviour
 
         component.gameObject.SetActive(false);
         return true;
-    }
-
-    private void LateUpdate()
-    {
-        if (_text != null && _label != null)
-        {
-            _label.text = _text;
-        }
     }
 }

@@ -75,7 +75,7 @@ public class TimePanelPatch : ModulePatch
                     raidSettings.SelectedDateTime = EDateTime.CURR;
                 }
 
-                display.Release();
+                display.Release(__instance);
                 return;
             }
 
@@ -111,6 +111,8 @@ public class RaidCreatePatch : ModulePatch
                 return;
             }
 
+            // The menu's answer can be a few seconds old, a raid always starts with the latest one
+            ServerClock.ForgetMenu();
             var clock = ServerClock.ForMap(raidSettings?.SelectedLocation?.Id);
             if (clock == null)
             {
