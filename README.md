@@ -43,5 +43,5 @@ Updating the mod keeps your settings and your time, new settings are added to th
 ## Limits
 - Fika is not supported.
 - All profiles on a server share one clock.
-- If the game crashes during a raid, that raid does not move the clock.
+- If the game crashes during a raid, that raid does not move the clock
 
