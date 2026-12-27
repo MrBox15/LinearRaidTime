@@ -20,7 +20,7 @@ Extract the release zip into your SPT folder. Both parts are needed:
 - `SPT_Runtime/user/mods/LinearRaidTime`
 - `BepInEx/plugins/LinearRaidTime`
 
-Settings
+For Settings,
 Close the server first, then edit `SPT_Runtime/user/mods/LinearRaidTime/config.json`:
 
 | Setting | Default | What it does |
