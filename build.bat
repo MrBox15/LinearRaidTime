@@ -8,9 +8,9 @@ if errorlevel 1 (
 )
 dotnet build Server -c Release || goto failed
 dotnet build Client -c Release || goto failed
-powershell -NoProfile -Command "Compress-Archive -Path 'release\SPT_Runtime','release\BepInEx' -DestinationPath 'LinearRaidTime-1.0.0.zip' -Force" || goto failed
+powershell -NoProfile -Command "Compress-Archive -Path 'release\SPT_Runtime','release\BepInEx' -DestinationPath 'LinearRaidTime-1.1.0.zip' -Force" || goto failed
 echo.
-echo Done: LinearRaidTime-1.0.0.zip
+echo Done: LinearRaidTime-1.1.0.zip
 pause
 exit /b 0
 :failed
