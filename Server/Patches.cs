@@ -3,6 +3,7 @@ using SPTarkov.Reflection.Patching;
 using SPTarkov.Server.Core.Controllers;
 using SPTarkov.Server.Core.Extensions;
 using SPTarkov.Server.Core.Helpers.InRaid;
+using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Match;
 using SPTarkov.Server.Core.Models.Eft.Weather;
 using SPTarkov.Server.Core.Models.Spt.Weather;
@@ -26,7 +27,10 @@ public class InRaidTimePatch : AbstractPatch
     }
 }
 
-/// <summary>The forecast is made ahead of time, so its in-raid times have to follow the clock when it is sent</summary>
+/// <summary>
+///     The forecast is made ahead of time, so its in-raid times have to follow the clock when it is sent.
+///     It is one list for the whole server, so every answer gets its own copy: raids can run at different times.
+/// </summary>
 public class CurrentWeatherPatch : AbstractPatch
 {
     protected override MethodBase? GetTargetMethod()
@@ -37,18 +41,21 @@ public class CurrentWeatherPatch : AbstractPatch
     [PatchPostfix]
     public static void Postfix(WeatherData __result)
     {
-        Retime(__result.Weather);
+        if (__result.Weather is { } weather)
+        {
+            __result.Weather = Retime(weather, LinearRaidTimeMod.Clock.GetTime);
+        }
     }
 
-    internal static void Retime(Weather? weather)
+    internal static Weather Retime(Weather weather, Func<long, DateTime> getTime)
     {
-        if (weather?.Timestamp is not { } timestamp)
+        if (weather.Timestamp is not { } timestamp)
         {
-            return;
+            return weather;
         }
 
-        var time = LinearRaidTimeMod.Clock.GetTime(timestamp);
-        weather.Time = $"{time.FormatToBsgDate()} {time.GetBsgFormattedWeatherTime()}";
+        var time = getTime(timestamp);
+        return weather with { Time = $"{time.FormatToBsgDate()} {time.GetBsgFormattedWeatherTime()}" };
     }
 }
 
@@ -60,12 +67,17 @@ public class RaidWeatherPatch : AbstractPatch
     }
 
     [PatchPostfix]
-    public static void Postfix(GetLocalWeatherResponseData __result)
+    public static void Postfix(MongoId sessionId, GetLocalWeatherResponseData __result)
     {
-        foreach (var weather in __result.Weather ?? [])
+        if (__result.Weather is not { } forecast)
         {
-            CurrentWeatherPatch.Retime(weather);
+            return;
         }
+
+        var getTime = LinearRaidTimeMod.Raids.IsOn
+            ? LinearRaidTimeMod.Raids.GetForecastTimes(sessionId)
+            : LinearRaidTimeMod.Clock.GetTime;
+        __result.Weather = forecast.Select(weather => CurrentWeatherPatch.Retime(weather, getTime)).ToList();
     }
 }
 
@@ -77,10 +89,16 @@ public class RaidEndPatch : AbstractPatch
     }
 
     [PatchPrefix]
-    public static void Prefix(EndLocalRaidRequestData request)
+    public static void Prefix(MongoId sessionId, EndLocalRaidRequestData request)
     {
         try
         {
+            if (LinearRaidTimeMod.Raids.IsOn)
+            {
+                LinearRaidTimeMod.Raids.LeaveRaid(sessionId, request);
+                return;
+            }
+
             LinearRaidTimeMod.Clock.EndRaid(request);
         }
         catch (Exception e)
@@ -88,5 +106,43 @@ public class RaidEndPatch : AbstractPatch
             // Never get in the way of saving the raid
             LinearRaidTimeMod.Logger.Error($"Linear Raid Time: could not update the clock, {e.Message}");
         }
+    }
+}
+
+/// <summary>Only with Fika: a map is being loaded</summary>
+public class FikaMapPatch : AbstractPatch
+{
+    protected override MethodBase? GetTargetMethod()
+    {
+        return typeof(LocationLifecycleService).GetMethod(nameof(LocationLifecycleService.StartLocalRaidAsync));
+    }
+
+    [PatchPrefix]
+    public static void Prefix(MongoId sessionId, StartLocalRaidRequestData request)
+    {
+        try
+        {
+            LinearRaidTimeMod.Raids.BeginMap(sessionId, request);
+        }
+        catch (Exception e)
+        {
+            // Never get in the way of loading the raid
+            LinearRaidTimeMod.Logger.Error($"Linear Raid Time: could not follow the raid that is loading, {e.Message}");
+        }
+    }
+}
+
+/// <summary>Only with Fika: a raid is over for everyone, however it ended</summary>
+public class FikaRaidClosedPatch : AbstractPatch
+{
+    protected override MethodBase? GetTargetMethod()
+    {
+        return FikaRaids.DeleteMatch;
+    }
+
+    [PatchPrefix]
+    public static void Prefix(MongoId __0)
+    {
+        LinearRaidTimeMod.Raids.Forget(__0);
     }
 }

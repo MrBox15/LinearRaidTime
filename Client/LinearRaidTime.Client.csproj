@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>LinearRaidTime.Client</AssemblyName>
     <RootNamespace>LinearRaidTime.Client</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <DebugType>none</DebugType>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

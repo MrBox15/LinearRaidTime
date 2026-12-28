@@ -42,7 +42,9 @@ public class TimePanelPatch : ModulePatch
         return _target;
     }
 
+    // Before Forecaster, which reads the time and the visible choices from the panel
     [PatchPostfix]
+    [HarmonyPriority(Priority.First)]
     public static void Postfix(LocationConditionsPanel __instance, RaidSettings raidSettings)
     {
         try
@@ -97,7 +99,9 @@ public class RaidCreatePatch : ModulePatch
         return AccessTools.Method(typeof(TarkovApplication), nameof(TarkovApplication.LocalGameCreate));
     }
 
+    // Before Fika, which replaces the game's own code here and needs our time already set
     [PatchPrefix]
+    [HarmonyPriority(Priority.First)]
     public static void Prefix(TarkovApplication __instance)
     {
         try
@@ -111,9 +115,7 @@ public class RaidCreatePatch : ModulePatch
                 return;
             }
 
-            // The menu's answer can be a few seconds old, a raid always starts with the latest one
-            ServerClock.ForgetMenu();
-            var clock = ServerClock.ForMap(raidSettings?.SelectedLocation?.Id);
+            var clock = ServerClock.ForRaid(raidSettings?.SelectedLocation?.Id);
             if (clock == null)
             {
                 return;
@@ -146,13 +148,15 @@ public class RaidStartPatch : ModulePatch
         try
         {
             Current = null;
-            if (!ServerClock.IsFollowed(__instance.LocationId))
+            var isFollowed = ServerClock.IsFollowed(__instance.LocationId);
+            if (!isFollowed && !FikaSupport.IsOn)
             {
                 return;
             }
 
+            // With Fika the server also has to know about raids on the other maps, to see how long they last
             var clock = ServerClock.StartRaid();
-            if (clock == null)
+            if (clock == null || !isFollowed)
             {
                 return;
             }

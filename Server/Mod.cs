@@ -15,7 +15,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "LinearRaidTime";
     public string Author { get; init; } = "MrBox15";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.0.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.1.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("5.0.x");
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
@@ -25,15 +25,17 @@ public record ModMetadata : IModMetadata
 }
 
 [Injectable(TypePriority = OnLoadOrder.Preload)]
-public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock clock) : IOnLoad
+public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock clock, FikaRaids raids) : IOnLoad
 {
     internal static ISptLogger<LinearRaidTimeMod> Logger = default!;
     internal static RaidClock Clock = default!;
+    internal static FikaRaids Raids = default!;
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         Logger = logger;
         Clock = clock;
+        Raids = raids;
 
         AbstractPatch[] patches = [new InRaidTimePatch(), new CurrentWeatherPatch(), new RaidWeatherPatch(), new RaidEndPatch()];
         try
@@ -46,6 +48,7 @@ public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock c
 
             clock.IsReady = true;
             logger.Success($"Linear Raid Time: mod loaded successfully, the time is {clock.TimeText}");
+            TurnOnFika();
         }
         catch (JsonException)
         {
@@ -70,22 +73,72 @@ public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock c
 
         return Task.CompletedTask;
     }
+
+    /// <summary>Has its own error, so a problem with Fika never takes the rest of the mod down</summary>
+    private void TurnOnFika()
+    {
+        AbstractPatch[] patches = [new FikaMapPatch(), new FikaRaidClosedPatch()];
+        try
+        {
+            if (!raids.Find())
+            {
+                return;
+            }
+
+            foreach (var patch in patches)
+            {
+                patch.Enable();
+            }
+
+            raids.IsOn = true;
+            logger.Success("Linear Raid Time: Fika found, using the group rules");
+        }
+        catch (Exception e)
+        {
+            foreach (var patch in patches)
+            {
+                patch.Disable();
+            }
+
+            logger.Error($"Linear Raid Time: Fika found, but its group rules don't work and are off, {e.Message}", clock.IsDebug ? e : null);
+        }
+    }
 }
 
 [Injectable]
-public class ClockRouter(JsonUtil jsonUtil, HttpResponseUtil httpResponseUtil, RaidClock clock)
+public class ClockRouter(JsonUtil jsonUtil, HttpResponseUtil httpResponseUtil, RaidClock clock, FikaRaids raids)
     : StaticRouter(
         jsonUtil,
         [
             new RouteAction<EmptyRequestData>(
                 "/linearraidtime/menu",
-                async (url, info, sessionId, output, cancellationToken) =>
-                    await Task.FromResult(clock.IsReady ? httpResponseUtil.NoBody(clock.GetMenuState()) : "null")
+                (url, info, sessionId, output, cancellationToken) =>
+                    Answer(httpResponseUtil, clock, () => raids.IsOn ? clock.GetSavedState() : clock.GetMenuState())
             ),
             new RouteAction<EmptyRequestData>(
                 "/linearraidtime/raidstart",
-                async (url, info, sessionId, output, cancellationToken) =>
-                    await Task.FromResult(clock.IsReady ? httpResponseUtil.NoBody(clock.StartRaid()) : "null")
+                (url, info, sessionId, output, cancellationToken) =>
+                    Answer(httpResponseUtil, clock, () => raids.IsOn ? raids.StartRaid(sessionId) : clock.StartRaid())
+            ),
+            // The next two are only asked by a game with Fika
+            new RouteAction<EmptyRequestData>(
+                "/linearraidtime/raidload",
+                (url, info, sessionId, output, cancellationToken) =>
+                    Answer(httpResponseUtil, clock, () => raids.IsOn ? raids.GetLoadState(sessionId) : clock.GetMenuState())
+            ),
+            new RouteAction<EmptyRequestData>(
+                "/linearraidtime/nightfactory",
+                (url, info, sessionId, output, cancellationToken) =>
+                    ValueTask.FromResult(
+                        clock.IsReady && (raids.IsOn ? raids.IsNightFactory(sessionId) : clock.IsNightFactory(clock.SavedTime)) ? "true" : "false"
+                    )
             ),
         ]
-    ) { }
+    )
+{
+    /// <summary>"null" when the mod failed to load, the game then leaves the time alone</summary>
+    private static ValueTask<string> Answer(HttpResponseUtil httpResponseUtil, RaidClock clock, Func<ClockState> getState)
+    {
+        return ValueTask.FromResult(clock.IsReady ? httpResponseUtil.NoBody(getState()) : "null");
+    }
+}

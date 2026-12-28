@@ -55,7 +55,24 @@ public record ClockConfig
         "develop",
     ];
 
+    /// <summary>Only used when Fika is installed</summary>
+    [JsonPropertyName("fika")]
+    public FikaConfig Fika { get; set; } = new();
+
     /// <summary>Everything in the file that is not one of the settings above, usually a misspelled name</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; set; }
+}
+
+public record FikaConfig
+{
+    /// <summary>How long a raid has to last, in real minutes, before the hours after a raid are added</summary>
+    [JsonPropertyName("minimumRaidMinutes")]
+    public double MinimumRaidMinutes { get; set; } = 10;
+
+    [JsonPropertyName("ignoreScavRaids")]
+    public bool IgnoreScavRaids { get; set; } = true;
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; set; }
 }
@@ -90,7 +107,6 @@ public record ClockState
 public class RaidClock(ISptLogger<RaidClock> logger)
 {
     private const string TimeFormat = "HH:mm:ss";
-    private const double DefaultRaidSpeed = 4;
     private const double MaxRaidSpeed = 100;
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -131,19 +147,28 @@ public class RaidClock(ISptLogger<RaidClock> logger)
         _config = JsonSerializer.Deserialize<ClockConfig>(json, Strict) ?? throw new JsonException();
         AddMissingSettings(json);
 
-        foreach (var name in _config.Unknown?.Keys.ToList() ?? [])
+        var unknown = _config.Unknown?.Keys.ToList() ?? [];
+        unknown.AddRange(_config.Fika.Unknown?.Keys.Select(name => $"fika.{name}") ?? []);
+        foreach (var name in unknown)
         {
             logger.Warning($"Linear Raid Time: \"{name}\" in config.json is not a setting of this mod, check the spelling");
         }
 
+        var defaults = new ClockConfig();
+
         // A clock that stands still or runs back was never tried in the game, and a huge number overflows the date
         if (_config.RaidSpeed is <= 0 or > MaxRaidSpeed)
         {
-            logger.Warning($"Linear Raid Time: raidSpeed has to be above 0 and at most {MaxRaidSpeed}, using {DefaultRaidSpeed}");
-            _config.RaidSpeed = DefaultRaidSpeed;
+            logger.Warning($"Linear Raid Time: raidSpeed has to be above 0 and at most {MaxRaidSpeed}, using {defaults.RaidSpeed}");
+            _config.RaidSpeed = defaults.RaidSpeed;
         }
 
-        var defaults = new ClockConfig();
+        if (_config.Fika.MinimumRaidMinutes < 0)
+        {
+            logger.Warning($"Linear Raid Time: minimumRaidMinutes can't be below 0, using {defaults.Fika.MinimumRaidMinutes}");
+            _config.Fika.MinimumRaidMinutes = defaults.Fika.MinimumRaidMinutes;
+        }
+
         _nightFactoryFrom = ReadTime("nightFactoryFrom", _config.NightFactoryFrom, defaults.NightFactoryFrom);
         _nightFactoryUntil = ReadTime("nightFactoryUntil", _config.NightFactoryUntil, defaults.NightFactoryUntil);
         _time = DateTime.UtcNow.Date + ReadTime("clocktime", _config.ClockTime, defaults.ClockTime);
@@ -168,7 +193,7 @@ public class RaidClock(ISptLogger<RaidClock> logger)
         {
             // Also clears a raid that never ended, for example after a game crash
             _raidStarted = null;
-            return State();
+            return StateAt(_time);
         }
     }
 
@@ -177,7 +202,7 @@ public class RaidClock(ISptLogger<RaidClock> logger)
         lock (_lock)
         {
             _raidStarted = Now();
-            return State();
+            return StateAt(_time);
         }
     }
 
@@ -188,35 +213,87 @@ public class RaidClock(ISptLogger<RaidClock> logger)
             var measuredSeconds = _raidStarted is null ? 0 : Now() - _raidStarted.Value;
             _raidStarted = null;
 
-            var before = TimeText;
+            var time = _time;
             var map = request.ServerId?.Split('.')[0] ?? string.Empty;
 
             // Time stands still on maps with their own fixed time, so what is played there does not count
-            if (!_config.UntouchedMaps.Contains(map, StringComparer.OrdinalIgnoreCase))
+            if (!IsUntouched(map))
             {
-                _time = _time.AddSeconds((request.Results?.PlayTime ?? measuredSeconds) * _config.RaidSpeed);
+                time = time.AddSeconds((request.Results?.PlayTime ?? measuredSeconds) * _config.RaidSpeed);
             }
 
             // A transit continues on the next map, the raid is not over yet
             if (request.Results?.Result != ExitStatus.TRANSIT)
             {
-                _time = _time.AddHours(_config.HoursAddedAfterRaid);
+                time = time.AddHours(_config.HoursAddedAfterRaid);
             }
 
-            SaveTime();
+            ChangeTime(time, map);
+        }
+    }
 
-            if (_config.Debug)
+    private void ChangeTime(DateTime time, string map)
+    {
+        var before = TimeText;
+        _time = time;
+        SaveTime();
+
+        if (_config.Debug)
+        {
+            logger.Info($"Linear Raid Time: left {map}, the time went from {before} to {TimeText}");
+        }
+    }
+
+    // The rest of this part is for the group rules, see FikaRaids
+
+    public double RaidSpeed => _config.RaidSpeed;
+    public double HoursAddedAfterRaid => _config.HoursAddedAfterRaid;
+    public FikaConfig FikaSettings => _config.Fika;
+
+    public DateTime SavedTime
+    {
+        get
+        {
+            lock (_lock)
             {
-                logger.Info($"Linear Raid Time: left {map}, the time went from {before} to {TimeText}");
+                return _time;
             }
         }
     }
 
-    private ClockState State()
+    public ClockState GetSavedState()
+    {
+        return StateAt(SavedTime);
+    }
+
+    /// <summary>Maps with their own fixed time, time stands still there</summary>
+    public bool IsUntouched(string map)
+    {
+        return _config.UntouchedMaps.Contains(map, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public bool IsNightFactory(DateTime time)
+    {
+        // The night normally runs past midnight, 21:30 to 06:00
+        return _nightFactoryFrom > _nightFactoryUntil
+            ? time.TimeOfDay >= _nightFactoryFrom || time.TimeOfDay < _nightFactoryUntil
+            : time.TimeOfDay >= _nightFactoryFrom && time.TimeOfDay < _nightFactoryUntil;
+    }
+
+    /// <summary>Move the clock to the time of a raid that ended. It never goes back.</summary>
+    public void MoveTo(DateTime time, string map)
+    {
+        lock (_lock)
+        {
+            ChangeTime(time > _time ? time : _time, map);
+        }
+    }
+
+    public ClockState StateAt(DateTime time)
     {
         return new ClockState
         {
-            Ticks = _time.Ticks,
+            Ticks = time.Ticks,
             RaidSpeed = _config.RaidSpeed,
             NightFactoryFrom = _nightFactoryFrom.TotalSeconds,
             NightFactoryUntil = _nightFactoryUntil.TotalSeconds,
@@ -230,18 +307,29 @@ public class RaidClock(ISptLogger<RaidClock> logger)
     {
         var file = JsonNode.Parse(json)!.AsObject();
         var defaults = JsonSerializer.SerializeToNode(new ClockConfig())!.AsObject();
-        var missing = defaults.Where(setting => !file.ContainsKey(setting.Key)).ToList();
-        if (missing.Count == 0)
+        if (AddMissing(file, defaults))
         {
-            return;
+            WriteConfig(file.ToJsonString(Indented));
+        }
+    }
+
+    private static bool AddMissing(JsonObject file, JsonObject defaults)
+    {
+        var changed = false;
+        foreach (var (name, value) in defaults)
+        {
+            if (!file.ContainsKey(name))
+            {
+                file[name] = value?.DeepClone();
+                changed = true;
+            }
+            else if (value is JsonObject section && file[name] is JsonObject fileSection)
+            {
+                changed |= AddMissing(fileSection, section);
+            }
         }
 
-        foreach (var setting in missing)
-        {
-            file[setting.Key] = setting.Value?.DeepClone();
-        }
-
-        WriteConfig(file.ToJsonString(Indented));
+        return changed;
     }
 
     private TimeSpan ReadTime(string setting, string text, string defaultText)
@@ -285,7 +373,7 @@ public class RaidClock(ISptLogger<RaidClock> logger)
         File.Move(newFile, _configFile, true);
     }
 
-    private static long Now()
+    public static long Now()
     {
         return DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     }

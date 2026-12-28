@@ -20,6 +20,7 @@ public class FrozenTimeDisplay : MonoBehaviour
     private TextMeshProUGUI _label;
     private GameObject _hiddenTime;
     private GameObject _hiddenToggle;
+    private GameObject _otherToggle;
     private string _text;
     private long _lastWritten;
 
@@ -41,13 +42,12 @@ public class FrozenTimeDisplay : MonoBehaviour
             return;
         }
 
-        // The game makes a new text every frame, there is no need for that while the time stands still
-        panel.enabled = false;
+        // The game makes a new text every frame, there is no need for that while the time stands still.
+        // Forecaster updates itself together with the panel, so with that mod it has to stay on.
+        panel.enabled = ForecasterSupport.IsOn;
 
         _text = time.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         _label.text = _text;
-        _lastWritten = Environment.TickCount64;
-        enabled = true;
     }
 
     /// <summary>Select one of the game's two times and hide the other one</summary>
@@ -88,6 +88,10 @@ public class FrozenTimeDisplay : MonoBehaviour
         {
             _hiddenToggle = otherToggle.gameObject;
         }
+
+        _otherToggle = otherToggle == null ? null : otherToggle.gameObject;
+        _lastWritten = Environment.TickCount64;
+        enabled = true;
     }
 
     /// <summary>Give the panel back to the game, for maps with their own fixed time</summary>
@@ -112,20 +116,22 @@ public class FrozenTimeDisplay : MonoBehaviour
     private void StopFreezing(LocationConditionsPanel panel)
     {
         _text = null;
+        _otherToggle = null;
         enabled = false;
         panel.enabled = true;
     }
 
-    // Only a safety net, in case something still writes to the text. Turns itself off when nothing does.
+    // Only a safety net, in case something still writes to the text or shows the hidden choice again, as Forecaster does
+    // after Icebreaker. Turns itself off when nothing does.
     private void LateUpdate()
     {
-        if (_text == null || _label == null)
+        if (_otherToggle != null && _otherToggle.activeSelf)
         {
-            enabled = false;
-            return;
+            _otherToggle.SetActive(false);
+            _hiddenToggle = _otherToggle;
         }
 
-        if (_label.text != _text)
+        if (_text != null && _label != null && _label.text != _text)
         {
             _label.text = _text;
             _lastWritten = Environment.TickCount64;
@@ -143,6 +149,7 @@ public class FrozenTimeDisplay : MonoBehaviour
         _label = null;
         _hiddenTime = null;
         _hiddenToggle = null;
+        _otherToggle = null;
     }
 
     private static TextMeshProUGUI FirstTime(LocationConditionsPanel panel)

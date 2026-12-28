@@ -35,48 +35,56 @@ public class ServerClock
 
     // The time stands still in the menu, so going through the maps does not need a new answer for each click
     private const long MenuAnswerLifetimeMs = 5000;
-    private static ServerClock _menuAnswer;
-    private static long _menuAnswerTime;
+    private static long _latestTime;
+
+    /// <summary>The last answer without asking the server, null before the first one</summary>
+    public static ServerClock Latest { get; private set; }
 
     /// <summary>The saved clock while no raid is running</summary>
     public static ServerClock GetMenu()
     {
-        if (_menuAnswer == null || Environment.TickCount64 - _menuAnswerTime > MenuAnswerLifetimeMs)
+        if (Latest == null || Environment.TickCount64 - _latestTime > MenuAnswerLifetimeMs)
         {
-            _menuAnswer = Get("menu");
-            _menuAnswerTime = Environment.TickCount64;
+            Refresh("menu");
         }
 
-        return _menuAnswer;
+        return Latest;
     }
 
-    public static void ForgetMenu()
+    /// <summary>The clock for a raid that loads now. The menu's answer can be a few seconds old, this is always a new one.</summary>
+    public static ServerClock ForRaid(string map)
     {
-        _menuAnswer = null;
+        Refresh(FikaSupport.IsOn ? "raidload" : "menu");
+        return ForMap(map);
+    }
+
+    private static void Refresh(string route)
+    {
+        Latest = Get(route);
+        _latestTime = Environment.TickCount64;
     }
 
     /// <summary>The clock for this map, null when the mod has to leave the map alone</summary>
     public static ServerClock ForMap(string map)
     {
-        if (string.IsNullOrEmpty(map))
-        {
-            return null;
-        }
-
-        var clock = GetMenu();
-        return clock == null || clock.IsUntouched(map) ? null : clock;
+        return GetMenu() is { } clock && clock.Follows(map) ? clock : null;
     }
 
     /// <summary>Same question at raid start, without asking the server again: the list can't change while it runs</summary>
     public static bool IsFollowed(string map)
     {
-        var clock = _menuAnswer ?? GetMenu();
-        return !string.IsNullOrEmpty(map) && clock != null && !clock.IsUntouched(map);
+        return (Latest ?? GetMenu())?.Follows(map) == true;
     }
 
-    private bool IsUntouched(string map)
+    private bool Follows(string map)
     {
-        return UntouchedMaps.Contains(map, StringComparer.OrdinalIgnoreCase);
+        return !string.IsNullOrEmpty(map) && !UntouchedMaps.Contains(map, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Only with Fika: the server gives the whole group the same answer</summary>
+    public static bool IsGroupGoingToNightFactory()
+    {
+        return JsonSerializer.Deserialize<bool>(RequestHandler.GetJson("/linearraidtime/nightfactory"));
     }
 
     private static ServerClock Get(string route)
