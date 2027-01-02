@@ -27,6 +27,10 @@ public record ClockConfig
     [JsonPropertyName("hoursAddedAfterRaid")]
     public double HoursAddedAfterRaid { get; set; } = 2;
 
+    /// <summary>Like the one for Fika, but for solo play. At 0 every raid adds the hours.</summary>
+    [JsonPropertyName("soloMinimumRaidMinutes")]
+    public double SoloMinimumRaidMinutes { get; set; } = 0;
+
     [JsonPropertyName("nightFactoryFrom")]
     public string NightFactoryFrom { get; set; } = "21:30";
 
@@ -108,6 +112,7 @@ public class RaidClock(ISptLogger<RaidClock> logger)
 {
     private const string TimeFormat = "HH:mm:ss";
     private const double MaxRaidSpeed = 100;
+    private const double MaxHoursAdded = 100;
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     // A setting that is in the file twice or is null counts as a typo, it would only fail later when the time is saved
@@ -129,6 +134,10 @@ public class RaidClock(ISptLogger<RaidClock> logger)
     private TimeSpan _nightFactoryFrom;
     private TimeSpan _nightFactoryUntil;
     private long? _raidStarted;
+
+    // Only for the minimum length of a solo raid, all maps of a transit count as one raid
+    private double _secondsOnOtherMaps;
+    private bool _isInTransit;
 
     public bool IsDebug => _config.Debug;
 
@@ -163,11 +172,23 @@ public class RaidClock(ISptLogger<RaidClock> logger)
             _config.RaidSpeed = defaults.RaidSpeed;
         }
 
-        if (_config.Fika.MinimumRaidMinutes < 0)
+        // Below 0 turns the clock back, and a huge number overflows the date
+        if (_config.HoursAddedAfterRaid is < 0 or > MaxHoursAdded)
         {
-            logger.Warning($"Linear Raid Time: minimumRaidMinutes can't be below 0, using {defaults.Fika.MinimumRaidMinutes}");
-            _config.Fika.MinimumRaidMinutes = defaults.Fika.MinimumRaidMinutes;
+            logger.Warning($"Linear Raid Time: hoursAddedAfterRaid has to be from 0 to {MaxHoursAdded}, using {defaults.HoursAddedAfterRaid}");
+            _config.HoursAddedAfterRaid = defaults.HoursAddedAfterRaid;
         }
+
+        _config.SoloMinimumRaidMinutes = ReadMinutes(
+            "soloMinimumRaidMinutes",
+            _config.SoloMinimumRaidMinutes,
+            defaults.SoloMinimumRaidMinutes
+        );
+        _config.Fika.MinimumRaidMinutes = ReadMinutes(
+            "minimumRaidMinutes",
+            _config.Fika.MinimumRaidMinutes,
+            defaults.Fika.MinimumRaidMinutes
+        );
 
         _nightFactoryFrom = ReadTime("nightFactoryFrom", _config.NightFactoryFrom, defaults.NightFactoryFrom);
         _nightFactoryUntil = ReadTime("nightFactoryUntil", _config.NightFactoryUntil, defaults.NightFactoryUntil);
@@ -197,6 +218,20 @@ public class RaidClock(ISptLogger<RaidClock> logger)
         }
     }
 
+    /// <summary>A map is being loaded. Without a transit before it this is a new raid, also when the last one crashed.</summary>
+    public void BeginMap()
+    {
+        lock (_lock)
+        {
+            if (!_isInTransit)
+            {
+                _secondsOnOtherMaps = 0;
+            }
+
+            _isInTransit = false;
+        }
+    }
+
     public ClockState StartRaid()
     {
         lock (_lock)
@@ -213,17 +248,23 @@ public class RaidClock(ISptLogger<RaidClock> logger)
             var measuredSeconds = _raidStarted is null ? 0 : Now() - _raidStarted.Value;
             _raidStarted = null;
 
+            var seconds = request.Results?.PlayTime ?? measuredSeconds;
             var time = _time;
             var map = request.ServerId?.Split('.')[0] ?? string.Empty;
 
             // Time stands still on maps with their own fixed time, so what is played there does not count
             if (!IsUntouched(map))
             {
-                time = time.AddSeconds((request.Results?.PlayTime ?? measuredSeconds) * _config.RaidSpeed);
+                time = time.AddSeconds(seconds * _config.RaidSpeed);
             }
 
             // A transit continues on the next map, the raid is not over yet
-            if (request.Results?.Result != ExitStatus.TRANSIT)
+            if (request.Results?.Result == ExitStatus.TRANSIT)
+            {
+                _secondsOnOtherMaps += seconds;
+                _isInTransit = true;
+            }
+            else if (_secondsOnOtherMaps + seconds >= _config.SoloMinimumRaidMinutes * 60)
             {
                 time = time.AddHours(_config.HoursAddedAfterRaid);
             }
@@ -330,6 +371,17 @@ public class RaidClock(ISptLogger<RaidClock> logger)
         }
 
         return changed;
+    }
+
+    private double ReadMinutes(string setting, double minutes, double defaultMinutes)
+    {
+        if (minutes >= 0)
+        {
+            return minutes;
+        }
+
+        logger.Warning($"Linear Raid Time: {setting} can't be below 0, using {defaultMinutes}");
+        return defaultMinutes;
     }
 
     private TimeSpan ReadTime(string setting, string text, string defaultText)

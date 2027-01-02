@@ -9,7 +9,7 @@ using SPTushonka.Reflection.Patching;
 
 namespace LinearRaidTime.Client;
 
-[BepInPlugin("com.mrbox15.linearraidtime", "Linear Raid Time", "1.1.0")]
+[BepInPlugin("com.mrbox15.linearraidtime", "Linear Raid Time", "1.1.1")]
 [BepInDependency("com.sptushonka.core")]
 [BepInDependency(FikaSupport.Fika, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(ForecasterSupport.Forecaster, BepInDependency.DependencyFlags.SoftDependency)]

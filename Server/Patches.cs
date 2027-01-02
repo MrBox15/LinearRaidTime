@@ -109,8 +109,8 @@ public class RaidEndPatch : AbstractPatch
     }
 }
 
-/// <summary>Only with Fika: a map is being loaded</summary>
-public class FikaMapPatch : AbstractPatch
+/// <summary>A map is being loaded, for a new raid or after a transit</summary>
+public class MapLoadPatch : AbstractPatch
 {
     protected override MethodBase? GetTargetMethod()
     {
@@ -122,7 +122,13 @@ public class FikaMapPatch : AbstractPatch
     {
         try
         {
-            LinearRaidTimeMod.Raids.BeginMap(sessionId, request);
+            if (LinearRaidTimeMod.Raids.IsOn)
+            {
+                LinearRaidTimeMod.Raids.BeginMap(sessionId, request);
+                return;
+            }
+
+            LinearRaidTimeMod.Clock.BeginMap();
         }
         catch (Exception e)
         {

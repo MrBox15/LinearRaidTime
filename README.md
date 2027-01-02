@@ -1,6 +1,8 @@
 # Linear Raid Time
 
-For SPT 5.0.x. MIT license.
+By MrBox15. For SPT 5.0.x. MIT license.
+
+One time of day that you live through, instead of picking between two.
 
 - The menu shows a single time, and it stands still while you are in the menu.
 - In raid the clock runs at 4x (the game's default is 7x).
@@ -10,6 +12,8 @@ For SPT 5.0.x. MIT license.
 Example: enter at 13:00, play 20 minutes, leave at 14:20. The next raid is at 16:20.
 
 A transit keeps the time spent, but the 2 hours are only added when you really leave the raid.
+
+Short raids can be left out with `soloMinimumRaidMinutes`, see the settings. They keep the time you spent, but add no hours.
 
 A transit to Factory leads to night Factory between 21:30 and 06:00, and to day Factory the rest of the time.
 
@@ -50,7 +54,8 @@ Close the server first, then edit `SPT_Runtime/user/mods/LinearRaidTime/config.j
 | `clocktime` | `"08:00:00"` | The current time, saved here after each raid |
 | `debug` | `false` | Shows the new time in the server window after each raid |
 | `raidSpeed` | `4` | How fast time runs in raid, up to 100 |
-| `hoursAddedAfterRaid` | `2` | Hours added when you leave a raid |
+| `hoursAddedAfterRaid` | `2` | Hours added when you leave a raid, from 0 to 100 |
+| `soloMinimumRaidMinutes` | `0` | Without Fika: how many real minutes a raid has to last to add the hours, `0` for every raid |
 | `nightFactoryFrom` | `"21:30"` | When night Factory starts, for transits and `factoryOnlyOneTime` |
 | `nightFactoryUntil` | `"06:00"` | When day Factory starts again |
 | `factoryOnlyOneTime` | `false` | Set to `true` to show only one time for Factory in the menu: 03:28 at night, 15:28 the rest of the day |
@@ -60,15 +65,18 @@ The settings in the `fika` section are only used with Fika. Only the `config.jso
 
 | Setting | Default | What it does |
 |---|---|---|
-| `minimumRaidMinutes` | `10` | How many real minutes a raid has to last to add the hours jump, `0` for every raid |
+| `minimumRaidMinutes` | `10` | How many real minutes a raid has to last to add the hours, `0` for every raid |
 | `ignoreScavRaids` | `true` | Set to `false` to let scav raids move the clock as well |
 
+Use a dot for decimals, like `2.5`.
 
 `config.json` appears the first time the server starts with the mod. Delete it to get a new one with the default settings.
+The first raid starts at 08:00.
 
 Updating the mod keeps your settings and your time, new settings are added to the file.
 
 ## Limits
 - All profiles on a server share one clock.
 - If the game crashes during a raid, that raid does not move the clock.
+
 

@@ -15,7 +15,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "LinearRaidTime";
     public string Author { get; init; } = "MrBox15";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.1.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.1.1");
     public SemanticVersioning.Range SptVersion { get; init; } = new("5.0.x");
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
@@ -37,7 +37,7 @@ public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock c
         Clock = clock;
         Raids = raids;
 
-        AbstractPatch[] patches = [new InRaidTimePatch(), new CurrentWeatherPatch(), new RaidWeatherPatch(), new RaidEndPatch()];
+        AbstractPatch[] patches = [new InRaidTimePatch(), new CurrentWeatherPatch(), new RaidWeatherPatch(), new MapLoadPatch(), new RaidEndPatch()];
         try
         {
             clock.Load();
@@ -77,7 +77,7 @@ public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock c
     /// <summary>Has its own error, so a problem with Fika never takes the rest of the mod down</summary>
     private void TurnOnFika()
     {
-        AbstractPatch[] patches = [new FikaMapPatch(), new FikaRaidClosedPatch()];
+        var patch = new FikaRaidClosedPatch();
         try
         {
             if (!raids.Find())
@@ -85,21 +85,13 @@ public class LinearRaidTimeMod(ISptLogger<LinearRaidTimeMod> logger, RaidClock c
                 return;
             }
 
-            foreach (var patch in patches)
-            {
-                patch.Enable();
-            }
-
+            patch.Enable();
             raids.IsOn = true;
             logger.Success("Linear Raid Time: Fika found, using the group rules");
         }
         catch (Exception e)
         {
-            foreach (var patch in patches)
-            {
-                patch.Disable();
-            }
-
+            patch.Disable();
             logger.Error($"Linear Raid Time: Fika found, but its group rules don't work and are off, {e.Message}", clock.IsDebug ? e : null);
         }
     }
